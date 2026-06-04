@@ -2,8 +2,9 @@
 //! and populates caches/metadata for downstream consumers.
 
 use std::{
+    fs,
     io::{self, BufRead, Cursor, ErrorKind, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -77,6 +78,33 @@ struct SharedParams {
     pub callback: Arc<dyn Fn(MetaAttached<Entry, EntryMeta>) + Sync + Send>,
 }
 
+/// Type distribution for objects stored in a Git pack file.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PackStats {
+    pub total: usize,
+    pub commits: usize,
+    pub trees: usize,
+    pub blobs: usize,
+    pub tags: usize,
+    pub deltas: usize,
+}
+
+impl PackStats {
+    fn record(&mut self, obj_type: ObjectType) {
+        self.total += 1;
+        match obj_type {
+            ObjectType::Commit => self.commits += 1,
+            ObjectType::Tree => self.trees += 1,
+            ObjectType::Blob => self.blobs += 1,
+            ObjectType::Tag => self.tags += 1,
+            ObjectType::OffsetDelta | ObjectType::OffsetZstdelta | ObjectType::HashDelta => {
+                self.deltas += 1
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Drop for Pack {
     fn drop(&mut self) {
         if self.clean_tmp {
@@ -127,6 +155,36 @@ impl Pack {
             cache_objs_mem: Arc::new(AtomicUsize::default()),
             clean_tmp,
         }
+    }
+
+    /// Decode a pack file and return the distribution of object types it stores.
+    ///
+    /// This reuses the normal [`Pack::decode`] path so header validation, object
+    /// inflation, delta reconstruction, trailer hash validation, and cache
+    /// cleanup stay consistent with ordinary pack decoding.
+    pub fn stats_from_file(path: impl AsRef<Path>) -> Result<PackStats, GitError> {
+        let file = fs::File::open(path)?;
+        let mut reader = io::BufReader::new(file);
+        let stats = Arc::new(std::sync::Mutex::new(PackStats::default()));
+        let stats_for_type = stats.clone();
+
+        let mut pack = Pack::new(Some(2), Some(64 * 1024 * 1024), None, true);
+        pack.decode_inner(
+            &mut reader,
+            |_| {},
+            None::<fn(ObjectHash)>,
+            Some(move |obj_type| {
+                if let Ok(mut stats) = stats_for_type.lock() {
+                    stats.record(obj_type);
+                }
+            }),
+        )?;
+
+        let stats = Arc::try_unwrap(stats)
+            .expect("pack stats still has shared owners")
+            .into_inner()
+            .expect("pack stats lock poisoned");
+        Ok(stats)
     }
 
     /// Checks and reads the header of a Git pack file.
@@ -410,6 +468,21 @@ impl Pack {
         F: Fn(MetaAttached<Entry, EntryMeta>) + Sync + Send + 'static,
         C: FnOnce(ObjectHash) + Send + 'static,
     {
+        self.decode_inner(pack, callback, pack_id_callback, None::<fn(ObjectType)>)
+    }
+
+    fn decode_inner<F, C, S>(
+        &mut self,
+        pack: &mut (impl BufRead + Send),
+        callback: F,
+        pack_id_callback: Option<C>,
+        mut entry_type_callback: Option<S>,
+    ) -> Result<(), GitError>
+    where
+        F: Fn(MetaAttached<Entry, EntryMeta>) + Sync + Send + 'static,
+        C: FnOnce(ObjectHash) + Send + 'static,
+        S: FnMut(ObjectType),
+    {
         let time = Instant::now();
         let mut last_update_time = time.elapsed().as_millis();
         let log_info = |_i: usize, pack: &Pack| {
@@ -463,6 +536,10 @@ impl Pack {
                 Pack::decode_pack_object(&mut reader, &mut offset);
             match r {
                 Ok(Some(mut obj)) => {
+                    if let Some(record_type) = entry_type_callback.as_mut() {
+                        record_type(obj.object_type());
+                    }
+
                     obj.set_mem_recorder(self.cache_objs_mem.clone());
                     obj.record_mem_size();
 

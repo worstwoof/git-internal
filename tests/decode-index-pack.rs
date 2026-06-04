@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     convert::TryInto,
     fs,
-    io::BufReader,
+    io::{BufReader, Write},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -176,4 +176,52 @@ async fn idx_offsets_match_sha256_small() -> Result<(), GitError> {
 #[tokio::test]
 async fn idx_offsets_match_sha256_delta() -> Result<(), GitError> {
     roundtrip("ref-delta-sha256", HashKind::Sha256).await
+}
+
+#[test]
+fn pack_stats_counts_existing_pack_file() -> Result<(), GitError> {
+    let _guard = set_hash_kind_for_test(HashKind::Sha1);
+    let stats = Pack::stats_from_file(find_pack("small-sha1"))?;
+
+    assert_eq!(
+        stats.total,
+        stats.commits + stats.trees + stats.blobs + stats.tags + stats.deltas
+    );
+    assert_eq!(stats.total, 19);
+    assert_eq!(stats.commits, 2);
+    assert_eq!(stats.trees, 2);
+    assert_eq!(stats.blobs, 15);
+    assert_eq!(stats.tags, 0);
+    assert_eq!(stats.deltas, 0);
+    Ok(())
+}
+
+#[test]
+fn pack_stats_counts_larger_existing_pack_file() -> Result<(), GitError> {
+    let _guard = set_hash_kind_for_test(HashKind::Sha1);
+    let stats = Pack::stats_from_file(find_pack("ref-delta-sha1"))?;
+
+    assert_eq!(
+        stats.total,
+        stats.commits + stats.trees + stats.blobs + stats.tags + stats.deltas
+    );
+    assert_eq!(stats.total, 44);
+    assert_eq!(stats.commits, 2);
+    assert_eq!(stats.trees, 2);
+    assert_eq!(stats.blobs, 40);
+    assert_eq!(stats.tags, 0);
+    assert_eq!(stats.deltas, 0);
+    Ok(())
+}
+
+#[test]
+fn pack_stats_returns_error_for_invalid_pack_file() {
+    let mut file = tempfile::NamedTempFile::new().expect("create temp pack");
+    file.write_all(b"not a pack").expect("write invalid pack");
+
+    let err = Pack::stats_from_file(file.path()).expect_err("invalid pack must fail");
+    assert!(matches!(
+        err,
+        GitError::InvalidPackHeader(_) | GitError::IOError(_)
+    ));
 }
