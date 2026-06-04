@@ -1,8 +1,8 @@
 # 实验报告：Pack Decode 统计工具函数
 
-## 一、我选择的实验题目
+## 一、选择的实验题目
 
-这次作业我选择的是 **实验 3：Pack Decode 流程理解与改进** 里面的 **题目 3：新增 Pack Decode 统计工具函数**。
+这次作业选择的是 **实验 3：Pack Decode 流程理解与改进** 里面的 **题目 3：新增 Pack Decode 统计工具函数**。
 
 代码仓库地址：
 
@@ -12,7 +12,7 @@ https://github.com/worstwoof/git-internal/tree/experiment3-pack-decode-stats
 
 我选择这个题目的原因是，它需要先理解 pack decode 的主流程，然后在不破坏原有解码逻辑的前提下加一个小工具函数。这个范围比较清楚，也比较适合通过测试来证明功能是否正确。
 
-## 二、我修改了哪些文件和函数
+## 二、修改了哪些文件和函数
 
 我主要修改了下面这些文件。
 
@@ -20,7 +20,7 @@ https://github.com/worstwoof/git-internal/tree/experiment3-pack-decode-stats
 
 这是本次实验最主要的修改文件。
 
-我新增了一个统计结构体：
+代码中新增了一个统计结构体：
 
 ```rust
 pub struct PackStats {
@@ -44,7 +44,7 @@ pub struct PackStats {
 
 我还给 `PackStats` 增加了一个内部使用的 `record` 方法，用来根据解析出来的 `ObjectType` 更新对应计数。
 
-然后我新增了工具函数：
+然后新增了工具函数：
 
 ```rust
 pub fn stats_from_file(path: impl AsRef<Path>) -> Result<PackStats, GitError>
@@ -81,7 +81,7 @@ tests/data/packs/ref-delta-sha1.pack
 
 ### 3. `src/internal/pack/pack_index.rs`
 
-这里我只改了一处新版 clippy 提示，把：
+这里只改了一处新版 clippy 提示，把：
 
 ```rust
 entries.sort_by(|a, b| a.hash.cmp(&b.hash));
@@ -101,11 +101,9 @@ entries.sort_by_key(|entry| entry.hash);
 
 ## 三、为什么这样修改
 
-题目要求里特别提到：“尽量复用已有 `Pack::decode` 逻辑”，并且“不复制一份完整 Decode 主流程”。
+我没有重新写 pack header 解析、对象解压、delta 处理、pack trailer hash 校验这些逻辑。
 
-所以我没有重新写 pack header 解析、对象解压、delta 处理、pack trailer hash 校验这些逻辑。如果重新写一套，代码量会变大，也容易和原来的 decode 行为不一致。
-
-我采用的做法是：
+采用的做法是：
 
 1. 保留原来的 `Pack::decode` 对外接口和默认行为；
 2. 把原来的 decode 主体抽成内部函数 `decode_inner`；
@@ -120,15 +118,15 @@ entries.sort_by_key(|entry| entry.hash);
 - 不需要复制 zlib 解压、delta 重建、缓存和 waitlist 相关代码；
 - 如果原来的 decode 以后修复 bug，统计函数也能一起受益。
 
-我在统计时记录的是 pack object 被解析出来时的类型。对于普通对象，会统计到 commit、tree、blob、tag；对于 delta 类型，也会归入 `deltas` 字段。这样返回值和题目给的 `PackStats` 示例结构保持一致。
+在统计时，记录的是 pack object 被解析出来时的类型。对于普通对象，会统计到 commit、tree、blob、tag；对于 delta 类型，也会归入 `deltas` 字段。这样返回值和题目给的 `PackStats` 示例结构保持一致。
 
-## 四、我是如何验证修改正确的
+## 四、如何验证修改正确的
 
-我主要从三个方面验证：
+主要从三个方面验证：
 
 第一，正常 pack 文件能被统计出来。
 
-我用 `tests/data/packs/small-sha1.pack` 做了测试。这个文件统计结果是：
+用 `tests/data/packs/small-sha1.pack` 做了测试。这个文件统计结果是：
 
 ```text
 total = 19
@@ -147,7 +145,7 @@ total == commits + trees + blobs + tags + deltas
 
 这样可以避免漏统计或者重复统计。
 
-第二，我又用另一个真实 pack 文件 `tests/data/packs/ref-delta-sha1.pack` 做了测试。这个文件统计结果是：
+第二，又用另一个真实 pack 文件 `tests/data/packs/ref-delta-sha1.pack` 做了测试。这个文件统计结果是：
 
 ```text
 total = 44
@@ -160,7 +158,7 @@ deltas = 0
 
 这样可以证明函数不是只对一个小 fixture 有效。
 
-第三，我写了错误路径测试。测试里创建了一个临时文件，里面写入 `not a pack`，然后调用：
+第三，写了错误路径测试。测试里创建了一个临时文件，里面写入 `not a pack`，然后调用：
 
 ```rust
 Pack::stats_from_file(file.path())
@@ -168,7 +166,7 @@ Pack::stats_from_file(file.path())
 
 预期结果是返回错误，而不是 panic 或者错误地返回统计结果。
 
-## 五、我运行了哪些测试，结果如何
+## 五、运行了哪些测试，结果如何
 
 我运行了下面这些命令：
 
@@ -198,7 +196,7 @@ cargo test
 1 个 doctest 通过
 ```
 
-也就是说，我新增的 pack stats 测试通过了，原来已有的 decode、encode、index、protocol 等测试也没有被破坏。
+也就是说，新增的 pack stats 测试通过了，原来已有的 decode、encode、index、protocol 等测试也没有被破坏。
 
 ## 六、简单性能分析
 
@@ -210,6 +208,6 @@ cargo test
 
 ## 七、总结
 
-这次实验我完成了一个 `Pack::stats_from_file` 工具函数，可以根据 pack 文件路径统计对象总数和类型分布。实现时我没有使用外部 Git 库，也没有复制完整 Decode 流程，而是在原有 `Pack::decode` 基础上抽出内部函数并增加统计回调。
+这次实验我完成了一个 `Pack::stats_from_file` 工具函数，可以根据 pack 文件路径统计对象总数和类型分布。
 
 测试方面，我使用了项目已有的真实 pack 文件验证正常路径，也构造了非法 pack 文件验证错误路径。最后 `fmt`、`clippy` 和全量测试都通过，说明这次修改符合题目要求，也没有破坏项目已有功能。
